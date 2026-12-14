@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Floating Worlds</title>
+  <style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { height: 100%; overflow: hidden; }
+body { background: radial-gradient(ellipse at 50% 65%, #25405a 0%, #131d33 45%, #070a14 100%); color: #e9e4d8; font: 14px/1.5 "Avenir Next", "Segoe UI", sans-serif; }
+canvas { position: fixed; inset: 0; touch-action: none; }
+header { position: fixed; z-index: 1; top: 28px; left: 32px; right: 32px; pointer-events: none; }
+h1 { font: 400 30px/1.1 "Iowan Old Style", Palatino, Georgia, serif; }
+p { color: #9aaabd; margin-top: 6px; }
+nav { position: fixed; z-index: 1; bottom: calc(24px + env(safe-area-inset-bottom, 0px)); left: 50%; translate: -50% 0; display: flex; white-space: nowrap; gap: 4px; }
+button { background: none; border: 0; border-bottom: 1px solid transparent; color: #9aaabd; font: inherit; padding: 8px 12px; cursor: pointer; }
+button:hover, button[aria-pressed="true"] { color: #ffd59a; border-color: currentColor; }
+button:focus-visible { outline: 1px solid #ffd59a; }
+@media (max-width: 500px) { nav { width: 100%; justify-content: center; flex-wrap: wrap; } header { top: 16px; left: 16px; right: 16px; } h1 { font-size: 24px; } }
+</style>
+  <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
+</head>
+<body>
+  <header><h1>Floating Worlds</h1><p id="caption">Move to look around, scroll to zoom. Click the glowing things.</p></header>
+  <nav aria-label="Camera views">
+    <button data-view="overview">Island</button>
+    <button data-view="crystal">Crystal</button>
+    <button data-view="windmill">Windmill</button>
+    <button data-view="cottage">Cottage</button>
+    <button id="sound" aria-pressed="false">Suara mati</button>
+  </nav>
+  <script type="module">
+import * as THREE from 'three';
+
+const hash = n => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); };
+const edge = a => 9 * (1 + .1 * Math.sin(3 * a) + .06 * Math.sin(7 * a + 1));
+const POND = { x: 2.6, z: 2.2, r: 1.9 };
+
+function heightAt(x, z) {
+  const hill = 1.5 * Math.exp(-((x + 3.5) ** 2 + (z + 2.5) ** 2) / 8);
+  const bumps = .22 * Math.sin(x * 1.3) * Math.cos(z * 1.1);
+  const pond = Math.hypot(x - POND.x, z - POND.z) < POND.r + .5 ? -.55 : 0;
+  return hill + (pond || bumps);
+}
+
+const flat = (color, extra = {}) =>
+  new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: .85, ...extra });
+
+function mesh(geometry, material, x = 0, y = 0, z = 0) {
+  const m = new THREE.Mesh(geometry, material);
+  m.position.set(x, y, z);
+  m.castShadow = m.receiveShadow = true;
+  return m;
+}
+
+// Builds a faceted disc-like surface from concentric rings.
+function surface(rings, segs, point, color) {
+  const pos = [], col = [], c = new THREE.Color();
+  for (let i = 0; i < rings; i++) for (let j = 0; j < segs; j++) {
+    const a = point(i, j), b = point(i, (j + 1) % segs), d = point(i + 1, j), e = point(i + 1, (j + 1) % segs);
+    for (const tri of [[a, b, d], [b, e, d]]) {
+      color(c, tri, i, hash(i * 97 + j * 13 + tri[0][0]));
+      for (const p of tri) { pos.push(...p); col.push(c.r, c.g, c.b); }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  return mesh(g, flat(0xffffff, { vertexColors: true }));
+}
+
+function createIsland() {
+  const group = new THREE.Group(), S = 56, R = 16;
+  const at = (j, f) => { const a = j / S * Math.PI * 2, r = edge(a) * f; return [Math.cos(a) * r, Math.sin(a) * r]; };
+
+  group.add(surface(R, S, (i, j) => {
+    const [x, z] = at(j, i / R);
+    return [x, heightAt(x, z), z];
+  }, (c, [p], i, n) => {
+    const sandy = Math.hypot(p[0] - POND.x, p[2] - POND.z) < POND.r + .7;
+    c.set(sandy ? 0x9c8a62 : i >= R - 1 ? 0x6f9a55 : 0x3f7d55).offsetHSL(0, 0, (n - .5) * .08);
+  }));
+
+  group.add(surface(10, S, (i, j) => {
+    const f = 1 - i / 10, [x, z] = at(j, f);
+    const jag = i > 0 && i < 10 ? (hash(i * 31 + j) - .5) * 1.1 : 0;
+    const y = i === 0 ? heightAt(x, z) : -9.5 * (1 - f) ** .8 + jag;
+    return [x, y, z];
+  }, (c, tri, i, n) => c.set(i < 2 ? 0x6b4a38 : i < 6 ? 0x54465a : 0x33304a).offsetHSL(0, 0, (n - .5) * .1)));
+
+  const water = mesh(new THREE.CircleGeometry(POND.r + .35, 24).rotateX(-Math.PI / 2),
+    flat(0x3fb6c9, { emissive: 0x0c4a5c, roughness: .2, metalness: .3 }), POND.x, -.25, POND.z);
+  water.castShadow = false;
+  group.add(water);
+  return group;
+}
+
+const dummy = new THREE.Object3D();
+function instances(geometry, material, count, place) {
+  const m = new THREE.InstancedMesh(geometry, material, count);
+  for (let i = 0; i < count; i++) {
+    dummy.position.set(0, 0, 0); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(1);
+    place(dummy, i);
+    dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix);
+  }
+  m.castShadow = m.receiveShadow = true;
+  return m;
+}
+
+function glowTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'), grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, '#fff'); grad.addColorStop(1, 'transparent');
+  g.fillStyle = grad; g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}
+const sprite = glowTexture();
+
+function points(count, size, color, place, fog = true) {
+  const a = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) a.set(place(i), i * 3);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(a, 3));
+  const p = new THREE.Points(g, new THREE.PointsMaterial({ map: sprite, size, color, fog, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  p.frustumCulled = false;
+  return p;
+}
+
+function createEnvironment() {
+  const group = new THREE.Group();
+
+  // Pine forest, avoiding the pond and buildings
+  const spots = [];
+  for (let i = 0; spots.length < 70 && i < 900; i++) {
+    const a = hash(i) * Math.PI * 2, r = 2 + Math.sqrt(hash(i + 500)) * 6;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    const blocked = [[POND.x, POND.z, 2.8], [-3.5, -2.5, 2], [3, -3, 2.2], [0, 0, 1.8]]
+      .some(([bx, bz, br]) => Math.hypot(x - bx, z - bz) < br);
+    if (!blocked) spots.push([x, z, .5 + hash(i + 7) * .7]);
+  }
+  const plant = (geo, color, lift) => instances(geo, flat(color), spots.length, (o, i) => {
+    const [x, z, s] = spots[i];
+    o.position.set(x, heightAt(x, z) + lift * s, z); o.scale.setScalar(s);
+  });
+  group.add(plant(new THREE.CylinderGeometry(.1, .15, .6, 5), 0x5a3d2e, .3),
+    plant(new THREE.ConeGeometry(.62, 1.3, 6), 0x1f5c4a, 1.1),
+    plant(new THREE.ConeGeometry(.45, 1, 6), 0x2f7a58, 1.7));
+
+  // Two cloud rings that drift at different speeds
+  const cloudMat = flat(0x8fa6c4, { transparent: true, opacity: .42, depthWrite: false, emissive: 0x1a2740 });
+  const clouds = [0, 1].map(k => {
+    const m = instances(new THREE.IcosahedronGeometry(1, 1), cloudMat, 90, (o, i) => {
+      const bank = Math.floor(i / 9), n = i + k * 200;
+      const a = bank / 10 * Math.PI * 2 + k + (hash(n) - .5) * .35;
+      const r = 14 + k * 8 + hash(bank + k) * 4 + (hash(n + 1) - .5) * 3;
+      o.position.set(Math.cos(a) * r, -6 + k * 1.5 + hash(bank * 3 + k) * 5 + hash(n + 2), Math.sin(a) * r);
+      o.scale.set(1 + hash(n + 3) * 1.6, .6 + hash(n + 4) * .6, 1 + hash(n + 5) * 1.6);
+    });
+    m.castShadow = false;
+    group.add(m); return m;
+  });
+
+  // Orbiting islets
+  const islets = Array.from({ length: 5 }, (_, i) => {
+    const g = new THREE.Group(), s = .6 + hash(i) * .8;
+    g.add(mesh(new THREE.ConeGeometry(s, s * 2, 6).rotateX(Math.PI), flat(0x54465a), 0, -s, 0),
+      mesh(new THREE.CylinderGeometry(s * 1.05, s, .3, 6), flat(0x3f7d55)),
+      mesh(new THREE.ConeGeometry(s * .35, s, 5), flat(0x2f7a58), 0, s * .6, 0));
+    group.add(g); return g;
+  });
+
+  const stars = points(700, .9, 0xbcd4ff, i => {
+    const a = hash(i) * Math.PI * 2, y = hash(i + 1) * 2 - .6, r = 90;
+    return [Math.cos(a) * r, y * 45, Math.sin(a) * r];
+  }, false);
+  const flies = points(120, .22, 0xffd27a, i => [(hash(i) - .5) * 15, .5 + hash(i + 2) * 4, (hash(i + 4) - .5) * 15]);
+  const fall = points(260, .3, 0x8fe8ff, () => [0, 0, 0]);
+  group.add(stars, flies, fall);
+  const base = flies.geometry.attributes.position.array.slice();
+
+  function update(t) {
+    clouds[0].rotation.y = t * .018; clouds[1].rotation.y = -t * .01;
+    islets.forEach((g, i) => {
+      const a = i * 1.26 + t * .04, r = 13 + i % 3 * 2;
+      g.position.set(Math.cos(a) * r, -2 + i % 4 * 1.6 + Math.sin(t * .6 + i * 2) * .5, Math.sin(a) * r);
+      g.rotation.y = t * .1 + i;
+    });
+    const f = flies.geometry.attributes.position;
+    for (let i = 0; i < f.count; i++)
+      f.setXYZ(i, base[i * 3] + Math.sin(t * .5 + i) * .6, base[i * 3 + 1] + Math.sin(t + i * 2) * .3, base[i * 3 + 2] + Math.cos(t * .4 + i) * .6);
+    f.needsUpdate = true;
+    // Waterfall: spills from the pond side of the island
+    const w = fall.geometry.attributes.position, dir = Math.atan2(POND.z, POND.x);
+    for (let i = 0; i < w.count; i++) {
+      const life = (t * .35 + hash(i)) % 1, r = 8.9 + life * 1.6, side = (hash(i + 9) - .5) * (.12 + life * .1);
+      w.setXYZ(i, Math.cos(dir + side) * r, .2 - life * life * 11, Math.sin(dir + side) * r);
+    }
+    w.needsUpdate = true;
+  }
+  return { group, update };
+}
+
+function createObjects() {
+  const group = new THREE.Group();
+  const place = (x, z) => { const g = new THREE.Group(); g.position.set(x, heightAt(x, z), z); group.add(g); return g; };
+
+  const crystal = place(0, 0);
+  const gemMat = flat(0x7ff5e6, { emissive: 0x1fbfae, emissiveIntensity: 1, roughness: .2 });
+  const gem = mesh(new THREE.OctahedronGeometry(.7), gemMat, 0, 2.2, 0); gem.scale.y = 1.6;
+  const ring = mesh(new THREE.TorusGeometry(1.3, .03, 6, 48), gemMat, 0, 2.2, 0);
+  const gemLight = new THREE.PointLight(0x4ff0dc, 12, 12);
+  gemLight.position.y = 2.2;
+  crystal.add(mesh(new THREE.CylinderGeometry(.9, 1.2, .5, 7), flat(0x6d6a80), 0, .2, 0), gem, ring, gemLight);
+
+  const windmill = place(-3.5, -2.5);
+  const rotor = new THREE.Group(); rotor.position.set(0, 3, 1);
+  for (let i = 0; i < 4; i++) {
+    const arm = new THREE.Group(); arm.rotation.z = i * Math.PI / 2;
+    arm.add(mesh(new THREE.BoxGeometry(.45, 1.8, .06), flat(0xe8dcc0), .2, 1.05, 0));
+    rotor.add(arm);
+  }
+  windmill.add(mesh(new THREE.CylinderGeometry(.6, 1, 3.2, 7), flat(0xcbb89a), 0, 1.6, 0),
+    mesh(new THREE.ConeGeometry(.85, .9, 7), flat(0x9a4b4b), 0, 3.6, 0), rotor);
+
+  const cottage = place(3, -3); cottage.rotation.y = -.5;
+  const glass = flat(0xffcf80, { emissive: 0xffa640, emissiveIntensity: 2 });
+  const lamp = new THREE.PointLight(0xffa850, 8, 9); lamp.position.set(0, 1, 1.6);
+  const roof = mesh(new THREE.ConeGeometry(1.5, 1.1, 4), flat(0x8c4350), 0, 2, 0); roof.rotation.y = Math.PI / 4;
+  cottage.add(mesh(new THREE.BoxGeometry(1.8, 1.5, 1.6), flat(0xd8c7a8), 0, .7, 0), roof,
+    mesh(new THREE.BoxGeometry(.45, .45, .05), glass, -.45, .8, .81),
+    mesh(new THREE.BoxGeometry(.45, .8, .05), glass, .4, .4, .81), lamp);
+
+  let pulse = 0, speed = .6, targetSpeed = .6, lit = true;
+  const items = {
+    crystal: { object: crystal, caption: 'The heart crystal. Click it to send out a pulse.', act: () => { pulse = 1; } },
+    windmill: { object: windmill, caption: 'The windmill. Click it to change the wind.', act: () => { targetSpeed = targetSpeed > 1 ? .6 : 4; } },
+    cottage: { object: cottage, caption: 'The cottage. Click it to switch the lamps.', act: () => { lit = !lit; } }
+  };
+  for (const [key, item] of Object.entries(items)) item.object.userData.key = key;
+
+  function update(t, dt) {
+    pulse *= Math.exp(-dt * 1.5);
+    gem.rotation.y = t * .6; gem.position.y = 2.2 + Math.sin(t * 1.4) * .2;
+    ring.rotation.set(Math.PI / 2 + Math.sin(t * .7) * .4, t * .5, 0);
+    ring.scale.setScalar(1 + pulse * 1.5);
+    gemMat.emissiveIntensity = 1 + pulse * 2;
+    gemLight.intensity = 12 + pulse * 70;
+    speed = THREE.MathUtils.damp(speed, targetSpeed, 2, dt);
+    rotor.rotation.z -= speed * dt;
+    glass.emissiveIntensity = THREE.MathUtils.damp(glass.emissiveIntensity, lit ? 2 : .05, 6, dt);
+    lamp.intensity = glass.emissiveIntensity * 4;
+  }
+  return { group, items, update };
+}
+const { damp, clamp } = THREE.MathUtils;
+
+const VIEWS = {
+  overview: { target: [0, -1, 0], distance: 32 },
+  crystal: { target: [0, 2, 0], distance: 11 },
+  windmill: { target: [-3.5, 3.5, -2.5], distance: 13 },
+  cottage: { target: [3, 1, -3], distance: 11 }
+};
+
+function createRig(camera, dom) {
+  const mouse = { x: 0, y: 0 }, pointers = new Map(), target = new THREE.Vector3(0, -1, 0);
+  let view = VIEWS.overview, zoom = 1, spin = 0, yaw = -1.4, pitch = .9, distance = 70, pinch = 0;
+
+  dom.addEventListener('pointerdown', e => { pointers.set(e.pointerId, e); dom.setPointerCapture(e.pointerId); });
+  const release = e => { pointers.delete(e.pointerId); pinch = 0; };
+  dom.addEventListener('pointerup', release);
+  dom.addEventListener('pointercancel', release);
+  dom.addEventListener('pointermove', e => {
+    const last = pointers.get(e.pointerId);
+    if (e.pointerType === 'mouse') { mouse.x = e.clientX / innerWidth * 2 - 1; mouse.y = e.clientY / innerHeight * 2 - 1; }
+    if (!last) return;
+    pointers.set(e.pointerId, e);
+    if (pointers.size === 1) spin -= (e.clientX - last.clientX) * .006;
+    else {
+      const [a, b] = [...pointers.values()], d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      if (pinch) zoom = clamp(zoom * pinch / d, .5, 1.8);
+      pinch = d;
+    }
+  });
+  dom.addEventListener('wheel', e => { e.preventDefault(); zoom = clamp(zoom * Math.exp(e.deltaY * .001), .5, 1.8); }, { passive: false });
+
+  return {
+    go(name) { view = VIEWS[name]; zoom = 1; },
+    update(t, dt) {
+      yaw = damp(yaw, .5 + spin + mouse.x * 1.2 + Math.sin(t * .07) * .35, 2, dt);
+      pitch = damp(pitch, clamp(.3 + mouse.y * .3, .05, .75), 2, dt);
+      const fit = Math.max(1, 1.25 / camera.aspect);   // pull back on narrow screens
+      distance = damp(distance, view.distance * zoom * fit, 1.6, dt);
+      const [x, y, z] = view.target;
+      target.set(damp(target.x, x, 2.2, dt), damp(target.y, y, 2.2, dt), damp(target.z, z, 2.2, dt));
+      camera.position.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
+        .multiplyScalar(distance).add(target);
+      camera.lookAt(target);
+    }
+  };
+}
+function createAudio() {
+  let ctx, master, on = false;
+
+  function tone(freq, length, volume, type = 'sine', delay = 0) {
+    const t = ctx.currentTime + delay, o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type; o.frequency.value = freq;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(volume, t + Math.min(.4, length / 4));
+    g.gain.exponentialRampToValueAtTime(.001, t + length);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t + length);
+  }
+
+  function noise() {
+    const buffer = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer; source.loop = true; source.start();
+    return source;
+  }
+
+  // A looping noise layer whose filter slowly sweeps, used for wind and water
+  function layer(type, freq, volume, sweep, rate) {
+    const f = ctx.createBiquadFilter(), g = ctx.createGain();
+    const lfo = ctx.createOscillator(), depth = ctx.createGain();
+    f.type = type; f.frequency.value = freq; g.gain.value = volume;
+    lfo.frequency.value = rate; depth.gain.value = sweep;
+    lfo.connect(depth); depth.connect(f.frequency); lfo.start();
+    noise().connect(f); f.connect(g); g.connect(master);
+  }
+
+  function init() {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    master = ctx.createGain(); master.gain.value = 0; master.connect(ctx.destination);
+    layer('lowpass', 420, .22, 220, .08);    // wind
+    layer('bandpass', 1800, .025, 300, .5);  // waterfall
+    const scale = [261.6, 293.7, 329.6, 392, 440, 523.3];
+    const note = () => scale[Math.floor(Math.random() * scale.length)];
+    const music = () => {
+      if (!on) return;
+      tone(note() / 2, 7, .07);
+      tone(note(), 4, .04, 'triangle', 1.5);
+    };
+    music.timer = setInterval(music, 3500);
+    return music;
+  }
+
+  let music;
+  return {
+    toggle() {
+      if (!ctx) music = init();
+      on = !on;
+      ctx.resume();
+      master.gain.setTargetAtTime(on ? .9 : 0, ctx.currentTime, .3);
+      if (on) music();
+      return on;
+    },
+    play(name) {
+      if (!on) return;
+      if (name === 'crystal') [784, 988, 1175, 1568].forEach((f, i) => tone(f, 2, .12, 'sine', i * .12));
+      if (name === 'windmill') [110, 147, 196].forEach((f, i) => tone(f, .7, .18, 'triangle', i * .18));
+      if (name === 'cottage') { tone(660, .15, .2, 'square'); tone(440, .3, .1, 'triangle', .1); }
+    }
+  };
+}
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+let ratio = Math.min(devicePixelRatio, 2);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x17263f, .011);
+const camera = new THREE.PerspectiveCamera(42, 1, .1, 300);
+
+const moon = new THREE.DirectionalLight(0xffd9ac, 2.6);
+moon.position.set(14, 18, 8);
+moon.castShadow = true;
+moon.shadow.mapSize.set(1536, 1536);
+Object.assign(moon.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13, far: 60 });
+moon.shadow.bias = -.0005;
+moon.shadow.normalBias = .03;
+const rim = new THREE.DirectionalLight(0x5b8cff, 1.4);
+rim.position.set(-12, 2, -14);
+scene.add(new THREE.HemisphereLight(0x8fb4ff, 0x2a1c30, .9), moon, rim);
+
+const world = new THREE.Group();
+const environment = createEnvironment(), objects = createObjects();
+world.add(createIsland(), objects.group);
+scene.add(world, environment.group);
+
+const rig = createRig(camera, renderer.domElement);
+const caption = document.getElementById('caption');
+const intro = caption.textContent;
+const buttons = [...document.querySelectorAll('[data-view]')];
+function show(name) {
+  rig.go(name);
+  caption.textContent = objects.items[name]?.caption ?? intro;
+  buttons.forEach(b => b.setAttribute('aria-pressed', b.dataset.view === name));
+}
+buttons.forEach(b => b.onclick = () => show(b.dataset.view));
+addEventListener('keydown', e => { if (e.key === 'Escape') show('overview'); });
+
+const audio = createAudio();
+const soundButton = document.getElementById('sound');
+soundButton.onclick = () => {
+  const on = audio.toggle();
+  soundButton.setAttribute('aria-pressed', on);
+  soundButton.textContent = on ? 'Suara nyala' : 'Suara mati';
+};
+
+// Picking: a click is a press that barely moved
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+function pick(e) {
+  ndc.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2);
+  ray.setFromCamera(ndc, camera);
+  let hit = ray.intersectObjects(objects.group.children, true)[0]?.object;
+  while (hit && !hit.userData.key) hit = hit.parent;
+  return hit?.userData.key;
+}
+let down = null;
+const canvas = renderer.domElement;
+canvas.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+canvas.addEventListener('pointerup', e => {
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return;
+  const key = pick(e);
+  if (key) { objects.items[key].act(); audio.play(key); show(key); }
+});
+canvas.addEventListener('pointermove', e => { canvas.style.cursor = pick(e) ? 'pointer' : 'grab'; });
+
+function resize() {
+  renderer.setPixelRatio(ratio);
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+show('overview');
+
+const clock = new THREE.Clock();
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches ? .3 : 1;
+let t = 0, frames = 0, elapsed = 0;
+renderer.setAnimationLoop(() => {
+  const raw = clock.getDelta(), dt = Math.min(raw, .05);
+  t += dt * calm;
+  world.position.y = Math.sin(t * .5) * .25;
+  environment.update(t);
+  objects.update(t, dt * calm);
+  rig.update(t * calm, dt);
+  renderer.render(scene, camera);
+  // Lower resolution once if the device struggles
+  elapsed += raw; frames++;
+  if (frames === 120) {
+    if (elapsed / frames > .025 && ratio > 1) { ratio = 1; resize(); }
+    frames = 0; elapsed = 0;
+  }
+});
+</script>
+</body>
+</html>

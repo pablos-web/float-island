@@ -1,0 +1,12 @@
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { height: 100%; overflow: hidden; }
+body { background: radial-gradient(ellipse at 50% 65%, #25405a 0%, #131d33 45%, #070a14 100%); color: #e9e4d8; font: 14px/1.5 "Avenir Next", "Segoe UI", sans-serif; }
+canvas { position: fixed; inset: 0; touch-action: none; }
+header { position: fixed; z-index: 1; top: 28px; left: 32px; right: 32px; pointer-events: none; }
+h1 { font: 400 30px/1.1 "Iowan Old Style", Palatino, Georgia, serif; }
+p { color: #9aaabd; margin-top: 6px; }
+nav { position: fixed; z-index: 1; bottom: calc(24px + env(safe-area-inset-bottom, 0px)); left: 50%; translate: -50% 0; display: flex; white-space: nowrap; gap: 4px; }
+button { background: none; border: 0; border-bottom: 1px solid transparent; color: #9aaabd; font: inherit; padding: 8px 12px; cursor: pointer; }
+button:hover, button[aria-pressed="true"] { color: #ffd59a; border-color: currentColor; }
+button:focus-visible { outline: 1px solid #ffd59a; }
+@media (max-width: 500px) { nav { width: 100%; justify-content: center; flex-wrap: wrap; } header { top: 16px; left: 16px; right: 16px; } h1 { font-size: 24px; } }
